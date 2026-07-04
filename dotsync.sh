@@ -14,6 +14,7 @@ configs=(
   "$HOME/.config/zsh|zsh"
   "$HOME/.config/nvim/lua|nvim"
   "$HOME/.config/tmux|tmux"
+  "$HOME/Documents/Notes|notes"
 )
 
 if [[ -t 1 ]]; then
