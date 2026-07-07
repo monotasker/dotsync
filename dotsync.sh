@@ -15,6 +15,7 @@ configs=(
   "$HOME/.config/nvim/lua|nvim"
   "$HOME/.config/tmux|tmux"
   "$HOME/Documents/Notes|notes"
+  "$HOME/Development/kcworks_knowledgebase|kcworks_knowledgebase"
 )
 
 if [[ -t 1 ]]; then
