@@ -2,21 +2,25 @@
 #
 # Sync personal dotfile git repositories: pull --rebase, then push.
 #
-# Iterates over `configs` below. For each repo, runs an interactive workflow
-# when pull or push fails (lazygit, skip, or commit-all). User-chosen skips are
-# neutral; errors print in red, successful pushes in green.
+# Reads repository configuration from config.yaml. Supports adding new repos via "dotsync add" command.
 #
-# Config format: "absolute-path|short-name" (pipe-separated). Add a repo by
-# appending one line to the configs array.
+# Usage:
+#   dotsync             # sync all configured repos
+#   dotsync add PATH LABEL  # register a new repo
 #
 
-configs=(
-  "$HOME/.config/zsh|zsh"
-  "$HOME/.config/nvim/lua|nvim"
-  "$HOME/.config/tmux|tmux"
-  "$HOME/Documents/Notes|notes"
-  "$HOME/Development/kcworks_knowledgebase|kcworks_knowledgebase"
-)
+CONFIG_FILE="$HOME/.local/bin/dotsync/config.yaml"
+
+if [[ ! -f "$CONFIG_FILE" ]]; then
+  echo "Error: Configuration file not found: $CONFIG_FILE" >&2
+  echo "Create it with: dotsync add PATH LABEL" >&2
+  exit 1
+fi
+
+if ! command -v yq &>/dev/null; then
+  echo "Error: yq is required but not installed. Install with: pip install yq" >&2
+  exit 1
+fi
 
 if [[ -t 1 ]]; then
   BOLD=$'\033[1m'
@@ -56,121 +60,174 @@ handle_pull_failure() {
     return 2
     ;;
   "3")
-    echo "Skipping config..."
+    echo "Skipping $2 sync..."
     return 3
     ;;
-  *) return 1 ;;
+  *)
+    return 1
+    ;;
   esac
 }
 
-pull_or_fail() {
-  local pull_output
-  local pull_status=0
-
-  echo "Pulling..."
-  pull_output=$(git pull --rebase 2>&1) || pull_status=$?
-  printf '%s\n' "$pull_output"
-
-  if [[ $pull_status -eq 0 ]]; then
-    return 0
-  fi
-
-  if grep -qi 'conflict' <<<"$pull_output"; then
-    return handle_pull_failure
-  elif grep -qi 'cannot pull with rebase\|Your local changes' <<<"$pull_output"; then
-    msg_err "Pull blocked by local changes — commit or stash first."
-    return handle_pull_failure
-  elif grep -qi 'Could not read from remote\|Connection refused\|Could not resolve host' <<<"$pull_output"; then
-    msg_err "Network/remote error — try again later."
-  else
-    msg_err "Pull failed."
-    return handle_pull_failure
-  fi
-
-  return 1
-}
-
 push_or_fail() {
-  local skip=0
-
-  if [[ -n $(git status --porcelain) ]]; then
-    echo "Uncommitted changes in $2 configuration."
-    git status --short
-    echo
-    echo "Do you want to:"
-    echo "  1) skip $2"
-    echo "  2) open lazygit at $1"
-    echo "  3) commit all changes"
-    read -r -p "[choose 1-3]: " answer
-
-    case ${answer:-} in
-    "1")
-      echo "Skipping $2..."
-      skip=1
-      ;;
-    "2")
-      lazygit
-      if git_still_broken; then
-        msg_err "Git still in a conflicted state; skipping push for $2."
-        skip=1
-      elif [[ -n $(git status --porcelain) ]]; then
-        msg_err "Still uncommitted changes; skipping push for $2."
-        skip=1
-      fi
-      ;;
-    "3")
-      read -r -p "Commit message: " msg
-      if ! git add -A || ! git commit -m "$msg"; then
-        msg_err "Commit failed; skipping push for $2."
-        skip=1
-      fi
-      ;;
-    *)
-      msg_err "Invalid response; skipping $2..."
-      skip=1
-      ;;
-    esac
-  fi
-
-  if [[ $skip -eq 0 ]]; then
-    echo "Pushing $2..."
-    if git push; then
-      msg_ok "Pushed $2."
-    else
-      msg_err "Push failed for $2."
+  local path="$1"
+  local name="$2"
+  if [[ $pull_status -eq 0 ]]; then
+    msg_bold "Syncing $name======================================="
+    pull_or_fail
+    local pull_status=$?
+    if [[ $pull_status -eq 0 ]]; then
+      push_or_fail "$path" "$name"
+    elif [[ $pull_status -eq 1 ]]; then
+      msg_err "Something went wrong with the pull attempt; skipping $name"
+    elif [[ $pull_status -eq 2 ]]; then
+      echo "Skipping pull but continuing with local commit..."
+      push_or_fail "$path" "$name"
+    elif [[ $pull_status -eq 3 ]]; then
+      echo "Skipping $name sync..."
     fi
   fi
 }
 
+# Parse YAML configuration and extract repositories
+get_repos() {
+  yq '.repositories[] | select(.enabled != false) | .path + " " + .label' "$CONFIG_FILE" -r
+}
+
 handle_config() {
-  cd "$1" || {
-    msg_err "Cannot cd to $1; skipping $2"
+  local path=$1
+  local name=$2
+
+  # Expand ~ in path if needed
+  path="$(eval echo \$path)"
+
+  msg_bold "Syncing $name======================================="
+
+  # Check if directory exists and is a git repo
+  if [[ ! -d $path ]]; then
+    msg_err "Directory not found: $path (skipping $name)"
     return
-  }
-  git rev-parse --git-dir >/dev/null 2>&1 || {
-    msg_err "$1 is not a git repo; skipping $2"
+  fi
+
+  if [[ ! -d "$path/.git" ]]; then
+    msg_err "Not a git repository: $path (skipping $name)"
+    return
+  fi
+
+  # Change to repo directory
+  cd "$path" || {
+    msg_err "Could not change to directory: $path"
     return
   }
 
-  msg_bold "Syncing $2======================================="
   pull_or_fail
   local pull_status=$?
   if [[ $pull_status -eq 0 ]]; then
-    push_or_fail $1 $2
+    push_or_fail "$path" "$name"
   elif [[ $pull_status -eq 1 ]]; then
-    msg_err "Something went wrong with the pull attempt; skipping $2"
+    msg_err "Something went wrong with the pull attempt; skipping $name"
   elif [[ $pull_status -eq 2 ]]; then
     echo "Skipping pull but continuing with local commit..."
-    push_or_fail $1 $2
+    push_or_fail "$path" "$name"
   elif [[ $pull_status -eq 3 ]]; then
-    echo "Skipping $2 sync..."
+    echo "Skipping $name sync..."
   fi
 }
 
-config_num=0
-for entry in "${configs[@]}"; do
-  ((config_num++)) || true
-  [[ $config_num -gt 1 ]] && echo
-  IFS='|' read -r path name <<<"$entry"
-  handle_config "$path" "$name"
-done
+pull_or_fail() {
+  msg_bold "Pulling changes for $2..."
+  git pull --rebase
+  local status=$?
+
+  if [[ $status -ne 0 ]]; then
+    echo "Error: git pull failed. Would you like to resolve manually?" >&2
+    handle_pull_failure
+    return $? # Return the result of handle_pull_failure
+  fi
+
+  return 0
+}
+
+push_or_fail() {
+  local path="$1"
+  local name="$2"
+
+  msg_bold "Pushing changes for $name..."
+  git push
+  local status=$?
+
+  if [[ $status -ne 0 ]]; then
+    echo "Error: git push failed. Would you like to resolve manually?" >&2
+    return 1
+  fi
+
+  msg_ok "Successfully pushed changes for $name"
+}
+
+add_repo() {
+  local path="$1"
+  local label="$2"
+
+  if [[ -z "$path" || -z "$label" ]]; then
+    echo "Usage: dotsync add PATH LABEL" >&2
+    echo "Example: dotsync add ~/projects/myrepo myrepo" >&2
+    return 1
+  fi
+
+  # Expand ~ in path if needed
+  full_path=$(realpath "$path" 2>/dev/null)
+
+  if [[ $? -ne 0 ]]; then
+    echo "Error: Path '$path' does not exist or is inaccessible." >&2
+    return 1
+  fi
+
+  if [[ ! -d "$full_path/.git" ]]; then
+    echo "Error: Not a git repository: $full_path" >&2
+    return 1
+  fi
+
+  # Strip $HOME prefix to get relative path
+  rel_path="${full_path#$HOME/}"
+
+  # If the path starts with $HOME/, remove it; else, warn and use full path
+  if [[ "$rel_path" == "$full_path" ]]; then
+    echo "Warning: Path '$path' is not under \$HOME. Using absolute path (not recommended)."
+    >&2
+  fi
+
+  # Check if label already exists
+  existing_label=$(yq '.repositories[] | select(.label == "'"$label"'" ) | .label' "$CONFIG_FILE" -r)
+  if [[ -n "$existing_label" ]]; then
+    echo "Error: Label '$label' already exists in configuration." >&2
+    return 1
+  fi
+
+  # Check if path already exists
+  existing_path=$(yq '.repositories[] | select(.path == "'"$path"'" ) | .path' "$CONFIG_FILE" -r)
+  if [[ -n "$existing_path" ]]; then
+    echo "Error: Path '$path' already exists in configuration." >&2
+    return 1
+  fi
+
+  # Add new repository to config
+  yq '.repositories += [{"path": "'"$rel_path"'", "label": "'"$label"'"}]' "$CONFIG_FILE" -i
+  echo "Added: $label -> $rel_path"
+}
+
+# Main script logic
+if [[ $# -eq 0 ]]; then
+  # Sync all repositories
+  get_repos | while read -r path label; do
+    handle_config $HOME/"$path" "$label"
+  done
+elif [[ "$1" == "add" ]]; then
+  # Add new repository
+  shift
+  add_repo "$@"
+else
+  echo "Usage: dotsync.sh [add PATH LABEL]"
+  echo "       dotsync.sh      - sync all configured repositories"
+  echo "       dotsync.sh add PATH LABEL - add a new repository to config"
+  exit 1
+fi

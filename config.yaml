@@ -1,0 +1,18 @@
+# Repository configuration for dotsync
+# Format:
+# - path: "absolute/path/to/repo"
+#   label: "short-name"
+#   enabled: true # optional, defaults to true
+repositories:
+  - path: ".config/zsh"
+    label: "zsh"
+  - path: ".config/nvim/lua"
+    label: "nvim"
+  - path: ".config/tmux"
+    label: "tmux"
+  - path: "Documents/Notes"
+    label: "notes"
+  - path: "Development/kcworks_knowledgebase"
+    label: "kcworks_knowledgebase"
+  - path: ".config/kitty"
+    label: kitty
