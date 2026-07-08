@@ -16,3 +16,5 @@ repositories:
     label: "kcworks_knowledgebase"
   - path: ".config/kitty"
     label: kitty
+  - path: .local/bin/dotsync
+    label: dotsync
