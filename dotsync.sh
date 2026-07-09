@@ -42,11 +42,13 @@ git_still_broken() {
 }
 
 handle_pull_failure() {
+  local name="$1"
+
   echo "Do you want to:"
   echo "1) open lazygit to resolve"
   echo "2) skip pull and continue with local commit"
   echo "3) skip this config"
-  read -r -p "[choose 1-3]: " lazy
+  read -r -p "[choose 1-3]: " lazy </dev/tty
   case ${lazy:-} in
   "1")
     lazygit
@@ -60,33 +62,13 @@ handle_pull_failure() {
     return 2
     ;;
   "3")
-    echo "Skipping $2 sync..."
+    echo "Skipping $name sync..."
     return 3
     ;;
   *)
     return 1
     ;;
   esac
-}
-
-push_or_fail() {
-  local path="$1"
-  local name="$2"
-  if [[ $pull_status -eq 0 ]]; then
-    msg_bold "Syncing $name======================================="
-    pull_or_fail
-    local pull_status=$?
-    if [[ $pull_status -eq 0 ]]; then
-      push_or_fail "$path" "$name"
-    elif [[ $pull_status -eq 1 ]]; then
-      msg_err "Something went wrong with the pull attempt; skipping $name"
-    elif [[ $pull_status -eq 2 ]]; then
-      echo "Skipping pull but continuing with local commit..."
-      push_or_fail "$path" "$name"
-    elif [[ $pull_status -eq 3 ]]; then
-      echo "Skipping $name sync..."
-    fi
-  fi
 }
 
 # Parse YAML configuration and extract repositories
@@ -120,7 +102,7 @@ handle_config() {
     return
   }
 
-  pull_or_fail
+  pull_or_fail "$name"
   local pull_status=$?
   if [[ $pull_status -eq 0 ]]; then
     push_or_fail "$path" "$name"
@@ -135,14 +117,16 @@ handle_config() {
 }
 
 pull_or_fail() {
-  msg_bold "Pulling changes for $2..."
+  local name="$1"
+
+  msg_bold "Pulling changes for $name..."
   git pull --rebase
   local status=$?
 
   if [[ $status -ne 0 ]]; then
     echo "Error: git pull failed. Would you like to resolve manually?" >&2
-    handle_pull_failure
-    return $? # Return the result of handle_pull_failure
+    handle_pull_failure "$name"
+    return $?
   fi
 
   return 0
@@ -218,9 +202,9 @@ add_repo() {
 # Main script logic
 if [[ $# -eq 0 ]]; then
   # Sync all repositories
-  get_repos | while read -r path label; do
-    handle_config $HOME/"$path" "$label"
-  done
+  while read -r path label; do
+    handle_config "$HOME/$path" "$label"
+  done < <(get_repos)
 elif [[ "$1" == "add" ]]; then
   # Add new repository
   shift
