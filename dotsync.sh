@@ -51,7 +51,8 @@ handle_pull_failure() {
   read -r -p "[choose 1-3]: " lazy </dev/tty
   case ${lazy:-} in
   "1")
-    lazygit
+    # Must not inherit the main loop's stdin (repo list pipe).
+    lazygit </dev/tty
     if git_still_broken; then
       return 1
     fi
@@ -201,10 +202,13 @@ add_repo() {
 
 # Main script logic
 if [[ $# -eq 0 ]]; then
-  # Sync all repositories
-  while read -r path label; do
+  # Sync all repositories. Load lines first so git/lazygit cannot steal
+  # bytes from the while-read stdin (classic "truncated next path" bug).
+  mapfile -t repo_lines < <(get_repos)
+  for line in "${repo_lines[@]}"; do
+    read -r path label <<< "$line"
     handle_config "$HOME/$path" "$label"
-  done < <(get_repos)
+  done
 elif [[ "$1" == "add" ]]; then
   # Add new repository
   shift
