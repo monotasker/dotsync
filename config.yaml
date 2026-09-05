@@ -15,6 +15,10 @@ repositories:
   - path: "Development/kcworks_knowledgebase"
     label: "kcworks_knowledgebase"
   - path: ".config/kitty"
-    label: kitty
-  - path: .local/bin/dotsync
-    label: dotsync
+    label: "kitty"
+  - path: ".local/bin/dotsync"
+    label: "dotsync"
+  - path: ".config/opencode"
+    label: "opencode"
+  - path: ".pi"
+    label: "pi agent"
